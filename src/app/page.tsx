@@ -1,103 +1,147 @@
-import Image from "next/image";
+'use client'
+import { useState, useRef, useEffect, useCallback } from 'react'
+import { useAuth } from '@/contexts/AuthContext'
+import { RotaProtegida } from '@/components/RotaProtegida'
+
+interface FileInfo {
+  id: string
+  name: string
+  size_bytes: number
+  mime: string
+  path: string
+  user_id: string
+  created_at?: string
+}
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const { user, signOut } = useAuth()
+  const [progress, setProgress] = useState<number>(0)
+  const [files, setFiles] = useState<FileInfo[]>([])
+  const inputRef = useRef<HTMLInputElement>(null)
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+  const fetchFiles = useCallback(async () => {
+    if (!user) return
+    const res = await fetch(`/api/files?userId=${user.id}`)
+    const json = await res.json()
+    setFiles(json.files ?? [])
+  }, [user])
+
+  useEffect(() => {
+    fetchFiles()
+  }, [fetchFiles])
+
+  async function upload(file: File) {
+    if (!user) return
+    
+    const form = new FormData()
+    form.append('file', file)
+    form.append('userId', user.id)
+
+    // Usando XHR p/ acompanharmos o progresso
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', '/api/upload')
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100))
+      }
+      xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(xhr.responseText)
+      xhr.onerror = () => reject(xhr.responseText)
+      xhr.send(form)
+    })
+
+    setProgress(0)
+    await fetchFiles()
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault()
+    const f = e.dataTransfer.files?.[0]
+    if (f) upload(f)
+  }
+
+  return (
+    <RotaProtegida>
+      <main className="min-h-dvh p-6 mx-auto max-w-3xl">
+        <div className="flex justify-between items-center mb-4">
+          <h1 className="text-2xl font-bold">Compartilhamento de Arquivos</h1>
+          <div className="flex items-center gap-4">
+            <span className="text-sm text-gray-600">
+              Olá, {user?.email}
+            </span>
+            <button
+              onClick={signOut}
+              className="px-4 py-2 text-sm rounded-lg border hover:bg-gray-50"
+            >
+              Sair
+            </button>
+          </div>
         </div>
+
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={onDrop}
+          className="border-2 border-dashed rounded-2xl p-8 text-center mb-4"
+        >
+          Arraste e solte um arquivo aqui
+          <div className="my-2">ou</div>
+          <button
+            className="px-4 py-2 rounded-xl shadow"
+            onClick={() => inputRef.current?.click()}
+          >
+            Selecionar arquivo
+          </button>
+          <input
+            ref={inputRef}
+            type="file"
+            className="hidden"
+            onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
+          />
+        </div>
+
+        {progress > 0 && (
+          <div className="w-full bg-gray-200 rounded-full h-2 mb-4">
+            <div className="bg-blue-600 h-2 rounded-full" style={{ width: `${progress}%` }} />
+            <p className="text-sm mt-1">{progress}%</p>
+          </div>
+        )}
+
+        <h2 className="text-xl font-semibold mt-6 mb-2">Meus arquivos</h2>
+        <ul className="space-y-2">
+          {files.map((f) => (
+            <li key={f.id} className="p-3 border rounded-xl flex items-center justify-between">
+              <div className="truncate">
+                <div className="font-medium truncate">{f.name}</div>
+                <div className="text-sm opacity-70">
+                  {(Number(f.size_bytes) / 1024).toFixed(1)} KB • {f.mime}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <a
+                  className="px-3 py-1 rounded-lg border"
+                  href={`/api/files/${f.id}/url`}
+                  onClick={async (e) => {
+                    e.preventDefault()
+                    const r = await fetch(`/api/files/${f.id}/url`)
+                    const j = await r.json()
+                    if (j.url) window.open(j.url, '_blank')
+                  }}
+                >
+                  Baixar
+                </a>
+                <button
+                  className="px-3 py-1 rounded-lg border"
+                  onClick={async () => {
+                    await fetch(`/api/files/${f.id}`, { method: 'DELETE' })
+                    await fetchFiles()
+                  }}
+                >
+                  Excluir
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
       </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
-  );
+    </RotaProtegida>
+  )
 }
